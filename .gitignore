@@ -1,0 +1,15 @@
+# Build output and game files: never commit these (the game's library and
+# code belong to Playsaurus; build them locally from your own copy).
+*.swf
+*.swc
+link.xml
+ch2_src/
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+.venv/
+
+.DS_Store

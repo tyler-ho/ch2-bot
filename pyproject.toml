@@ -1,0 +1,13 @@
+[project]
+name = "ch2bot"
+version = "0.1.0"
+description = "Clicker Heroes 2 automation: an AS3 game mod, a JSON-over-TCP bridge, and an item policy"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
