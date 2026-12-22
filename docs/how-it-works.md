@@ -11,6 +11,8 @@ Clicker Heroes 2 is an Adobe AIR app with official mod support: mods are SWFs th
 | `call` | Call the method at a path; an argument `{"$path": "..."}` is replaced with the game object at that path |
 | `describe` | Return `describeType()` XML: every variable, accessor, and method, with types |
 
+Paths normally start from the `CH2` class. A path beginning with `$game` starts from the main game object instead, the one the game hands to a mod at startup, for things that aren't reachable from `CH2`.
+
 Values that JSON can't carry (big-number objects, game objects) come back as their `toString()`. The game's big numbers print as `1.234e56`, which Python's `float()` parses directly.
 
 Requests are handled inside the socket's event callback, which runs on the game's single ActionScript thread. So a request never runs concurrently with game logic, and the bridge needs no locking.
@@ -68,6 +70,14 @@ The bot used to buy the variant with the most damage. That isn't neutral: every 
 ## Clickables
 
 The game spawns clickables (gold piles, an orange fish, energy and mana pillars) that you collect by clicking. The game's Automator can collect them too, and its source shows how. Room clickables are collected with `CH2.rooms.activeRooms[i].leftClickable.onHitBoxClick()` when the room's `leftClickableId > 0`. Floating bubbles are collected with `CH2.world.floatingClickables[0].pop()`. The bot calls the same functions every half second and skips any clickable whose `isActivated` is already true, so one that's mid-animation isn't clicked twice.
+
+## Game speed
+
+The game has a speed setting that's normally only reachable from its password-locked developer console. Its `playGameAtSpeed` command sets a public static, `IdleHeroMain.playSpeed`, and locks the camera to the character. The game loop multiplies real elapsed time by `playSpeed` and lengthens each logic tick by the same factor, so at 5× the game advances 5 seconds per real second in the same number of ticks per frame.
+
+`--speed` sets that same value through the bridge (`$game.constructor.playSpeed`, using a `set` command added to the mod for this). The game puts it back to 1 whenever a world finishes, so the bot checks once a second and re-applies it, and it restores normal speed and the camera setting when it stops.
+
+The game keeps an input log for replaying runs, and it doesn't record tick length for normal frames, so a sped-up stretch wouldn't replay identically. That replay (`Validate`) only runs from the developer console against a local log file and shows the result in a popup; nothing in the client runs it on its own or acts on it.
 
 ## Limitations
 

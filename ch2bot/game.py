@@ -234,6 +234,59 @@ class ClickableCollector:
         return events
 
 
+# The game's own speed control. IdleHeroMain.playSpeed scales real elapsed
+# time and each logic tick's length in IdleHeroMain.gameLoop; the developers'
+# console command playGameAtSpeed sets it and locks the camera to the
+# character. The game sets it back to 1 when a world finishes.
+PLAY_SPEED = "$game.constructor.playSpeed"
+CAMERA_LOCK = "user.lockCameraToCharacter"
+
+
+class SpeedControl:
+    def __init__(self, bridge: CH2Bridge, speed: float, interval: float = 1.0):
+        self.b = bridge
+        self.speed = speed
+        self.interval = interval    # seconds between checks
+        self._last_check = 0.0
+        self._original_camera_lock = None
+        self._applied_once = False
+        self._disabled = False
+
+    def tick(self) -> str | None:
+        """Make sure the game is running at the chosen speed. Returns a line to
+        log when it had to (re)apply it, else None."""
+        now = time.monotonic()
+        if self._disabled or now - self._last_check < self.interval:
+            return None
+        self._last_check = now
+        try:
+            current = self.b.get(PLAY_SPEED)
+            if current is not None and float(current) == self.speed:
+                return None
+            if self._original_camera_lock is None:
+                self._original_camera_lock = bool(self.b.get(CAMERA_LOCK))
+            self.b.set(PLAY_SPEED, self.speed)
+            self.b.set(CAMERA_LOCK, self.speed != 1)  # like the console command
+        except RuntimeError as e:
+            if "unknown cmd" in str(e) or "$game" in str(e):
+                self._disabled = True
+                return (f"WARNING: speed control needs the updated mod (set command and "
+                        f"$game paths); rebuild it with mod/build.sh. ({e})")
+            return None  # transient (e.g. mid world change); try again next check
+        first, self._applied_once = not self._applied_once, True
+        if first:
+            return f"game speed set to {self.speed:g}x"
+        return f"game reset its speed (a world ended); back to {self.speed:g}x"
+
+    def restore(self) -> None:
+        """Put the game back to normal speed and the camera as it was."""
+        if not self._applied_once:
+            return
+        self.b.set(PLAY_SPEED, 1)
+        if self._original_camera_lock is not None:
+            self.b.set(CAMERA_LOCK, self._original_camera_lock)
+
+
 def describe(game: BridgeGame, s: State, a, show_gold: bool = True) -> str:
     def name(it: Item) -> str:
         return f"rank {game.rank[it.id]} (set {it.set_index}, #{it.slot})"

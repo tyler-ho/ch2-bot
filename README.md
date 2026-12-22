@@ -54,7 +54,7 @@ Requirements: Clicker Heroes 2 on Steam (tested on macOS), the [Harman AIR SDK](
    python3 -m ch2bot          # dry run: logs what it would do
    python3 -m ch2bot --live   # buys, upgrades, collects clickables
    ```
-   Options: `--opening greedy` skips the scripted opening, `--no-clickables` turns off collecting, and `--path` sets whose stat priority picks catalog variants (default `auto` detects this ascension's path; `none` buys the most damage). Turn off any in-game Automator gems that buy or level items, or they'll compete with the bot for gold.
+   Options: `--opening greedy` skips the scripted opening, `--no-clickables` turns off collecting, `--path` sets whose stat priority picks catalog variants (default `auto` detects this ascension's path; `none` buys the most damage), and `--speed 5` runs the game 5× faster using its own built-in speed setting (it also works in a dry run, so you can play sped-up yourself). Turn off any in-game Automator gems that buy or level items, or they'll compete with the bot for gold.
 
 To explore the game's API yourself: `python3 -i -m ch2bot.bridge`, then `explore(game, "currentCharacter")` or `methods(game, "currentCharacter", "item")`.
 

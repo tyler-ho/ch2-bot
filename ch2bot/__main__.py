@@ -4,6 +4,7 @@
     python3 -m ch2bot --live           # buys, upgrades, and collects clickables
     python3 -m ch2bot --opening greedy # skip the cold-start script
     python3 -m ch2bot --no-clickables
+    python3 -m ch2bot --speed 5        # run the game at 5x, using its own speed setting
     python3 -m ch2bot --path gold      # pick catalog stats for a path (default: detect)
 
 Start it before or after the game; the mod reconnects every 2 seconds.
@@ -18,7 +19,7 @@ import time
 
 from . import catalog, policy
 from .bridge import CH2Bridge
-from .game import BridgeGame, ClickableCollector, describe
+from .game import BridgeGame, ClickableCollector, SpeedControl, describe
 from .policy import Buy, Upgrade, decide
 
 
@@ -32,16 +33,23 @@ def main() -> None:
     ap.add_argument("--path", choices=["auto", "none", *catalog.PRIORITIES], default="auto",
                     help="whose stat priority picks catalog variants: auto detects this "
                          "ascension's path, none buys the most damage")
+    ap.add_argument("--speed", type=float, default=None,
+                    help="run the game this many times faster (e.g. 2, 5, 10), using the "
+                         "game's own speed setting; restored to 1x when the bot stops")
     args = ap.parse_args()
+    if args.speed is not None and args.speed <= 0:
+        ap.error("--speed must be positive")
     policy.OPENING = args.opening
 
     bridge = CH2Bridge.wait_for_game()
     game = BridgeGame(bridge, live=args.live, path=args.path)
     clickables = None if args.no_clickables else ClickableCollector(bridge, live=args.live)
+    speed = None if args.speed is None else SpeedControl(bridge, args.speed)
     print("LIVE: buying and upgrading" if args.live else
           "DRY RUN: nothing will be bought (use --live to act)")
     print(f"opening: {args.opening}, then greedy; clickables: "
-          f"{'off' if clickables is None else 'on'}")
+          f"{'off' if clickables is None else 'on'}; speed: "
+          f"{'unchanged' if speed is None else f'{args.speed:g}x'}")
 
     last = None
     last_path = "unset"
@@ -49,6 +57,10 @@ def main() -> None:
     busy_since = None  # when the game started failing requests, if it is now
     try:
         while True:
+            if speed is not None:
+                note = speed.tick()   # speed applies in dry runs too; it spends nothing
+                if note:
+                    print(time.strftime("%H:%M:%S"), note)
             try:
                 seen = clickables.tick() if clickables is not None else None
                 if seen is not None:
@@ -97,6 +109,12 @@ def main() -> None:
                 time.sleep(1.0)
     except KeyboardInterrupt:
         print("\nstopped")
+        if speed is not None:
+            try:
+                speed.restore()
+                print("game speed back to 1x")
+            except (RuntimeError, ConnectionError, OSError):
+                print("couldn't restore the game speed; it resets to 1x when the game restarts")
     except ConnectionError:
         print("\ngame disconnected (closed or reloaded); restart the bot to reconnect")
 

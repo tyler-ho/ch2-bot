@@ -30,7 +30,7 @@ SKIP = re.compile(r"Handler$|^(parent|root|stage|loaderInfo|graphics|transform|"
                   r"soundTransform|contextMenu|filters|accessibility.*)$", re.I)
 MAX_DEPTH = 3
 MAX_NODES = 800
-START = ["", "currentCharacter"]  # "" is the CH2 class itself (its static members)
+START = ["", "currentCharacter", "$game"]  # "" = CH2 statics; "$game" = IdleHeroMain
 
 
 def members(game: CH2Bridge, path: str) -> list[tuple[str, str, str]]:

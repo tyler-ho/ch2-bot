@@ -7,7 +7,11 @@ CH2 class, e.g. "currentCharacter.gold":
     get(path)             read one value
     snapshot(*paths)      read many values in one round trip (missing -> None)
     call(path, *args)     call a game method; {"$path": "..."} passes a game object
+    set(path, value)      assign a number, string or boolean to a property
     describe(path)        list an object's variables, accessors and methods
+
+A path starting with "$game" resolves from the game's IdleHeroMain object
+instead of CH2 (e.g. "$game.stage").
 
 For poking around interactively:
 
@@ -69,6 +73,9 @@ class CH2Bridge:
 
     def call(self, path: str, *args):
         return self.request("call", path=path, args=list(args))
+
+    def set(self, path: str, value):
+        return self.request("set", path=path, value=value)
 
     def describe(self, path: str) -> dict[str, list[str]]:
         """Returns {'variable': [...], 'accessor': [...], 'method': [...]}."""

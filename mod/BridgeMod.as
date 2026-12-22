@@ -23,6 +23,7 @@ package {
      *   {"id": 4, "cmd": "call",     "path": "currentCharacter.someMethod", "args": [1]}
      *   {"id": 5, "cmd": "call",     "path": "currentCharacter.levelUpItem",
      *    "args": [{"$path": "currentCharacter.inventory.items.0"}, 10]}
+     *   {"id": 6, "cmd": "set",      "path": "$game.constructor.playSpeed", "value": 5}
      *
      * An argument of the form {"$path": "..."} is replaced with the game
      * object at that path before the call.
@@ -43,11 +44,13 @@ package {
         private static const PORT:int = 47823;
         private static const RECONNECT_MS:int = 2000;
 
+        private var main:IdleHeroMain;  // the game object passed to onStartup
         private var socket:Socket;
         private var buffer:String = "";
         private var reconnectTimer:Timer;
 
         public function onStartup(game:IdleHeroMain):void {
+            main = game;
             socket = new Socket();
             socket.addEventListener(Event.CONNECT, onConnect);
             socket.addEventListener(Event.CLOSE, onDisconnect);
@@ -162,6 +165,15 @@ package {
                     }
                     return toSafe(fn.apply(target, args));
 
+                case "set":
+                    // Assign a JSON value (number, string, boolean) to a property.
+                    var setParts:Array = String(msg.path).split(".");
+                    var propName:String = setParts.pop();
+                    var holder:* = resolveParts(setParts);
+                    if (holder == null) throw new Error("null before '" + propName + "'");
+                    holder[propName] = msg.value;
+                    return toSafe(holder[propName]);
+
                 default:
                     throw new Error("unknown cmd: " + msg.cmd);
             }
@@ -173,6 +185,10 @@ package {
 
         private function resolveParts(parts:Array):* {
             var obj:* = CH2;
+            if (parts.length > 0 && parts[0] == "$game") {
+                obj = main;
+                parts = parts.slice(1);
+            }
             for each (var part:String in parts) {
                 if (obj == null) throw new Error("null before '" + part + "'");
                 obj = obj[part]; // throws ReferenceError if the property doesn't exist

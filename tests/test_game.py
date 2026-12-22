@@ -107,3 +107,39 @@ def test_dry_run_reports_clickables_without_clicking():
     assert seen == ["would collect clickable (room 1, left, id 3)",
                     "would collect floating clickable (1 on screen)"]
     assert fake.calls == []
+
+
+def test_speed_is_applied_and_reapplied_after_the_game_resets_it():
+    from ch2bot.game import SpeedControl
+    fake = FakeGame()
+    speed = SpeedControl(fake, 5, interval=0.0)
+    assert speed.tick() == "game speed set to 5x"
+    assert fake.play_speed == 5 and fake.camera_lock
+    assert speed.tick() is None                      # already at 5x: nothing to do
+    fake.play_speed = 1                               # a world finished
+    assert speed.tick() == "game reset its speed (a world ended); back to 5x"
+    assert fake.play_speed == 5
+
+
+def test_stopping_restores_normal_speed_and_the_camera_setting():
+    from ch2bot.game import SpeedControl
+    fake = FakeGame()
+    fake.camera_lock = True                           # the player had it on already
+    speed = SpeedControl(fake, 3, interval=0.0)
+    speed.tick()
+    speed.restore()
+    assert fake.play_speed == 1 and fake.camera_lock is True
+
+
+def test_an_old_mod_disables_speed_control_with_a_warning():
+    from ch2bot.game import SpeedControl
+
+    class OldMod(FakeGame):
+        def get(self, path):
+            if path.startswith("$game"):
+                raise RuntimeError("get failed: ReferenceError: Error #1069: $game not found")
+            return super().get(path)
+
+    speed = SpeedControl(OldMod(), 5, interval=0.0)
+    assert speed.tick().startswith("WARNING: speed control needs the updated mod")
+    assert speed.tick() is None                       # disabled, quietly

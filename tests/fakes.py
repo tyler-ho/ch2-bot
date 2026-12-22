@@ -40,6 +40,8 @@ class FakeGame:
         self.x10 = x10
         self.rooms = [{"id": 0, "activated": False}, {"id": 0, "activated": False}]
         self.floating = 0
+        self.play_speed = 1.0          # IdleHeroMain.playSpeed
+        self.camera_lock = False       # CH2.user.lockCameraToCharacter
         self.calls: list[tuple[str, tuple]] = []
 
     # ---- the bridge interface ----------------------------------------
@@ -55,6 +57,16 @@ class FakeGame:
             except (KeyError, IndexError, RuntimeError):
                 out[p] = None  # like the mod: unreadable paths come back null
         return out
+
+    def set(self, path: str, value):
+        self.calls.append(("set", (path, value)))
+        if path == "$game.constructor.playSpeed":
+            self.play_speed = float(value)
+        elif path == "user.lockCameraToCharacter":
+            self.camera_lock = bool(value)
+        else:
+            raise RuntimeError(f"set failed: unknown {path}")
+        return value
 
     def call(self, path: str, *args):
         method = path.rsplit(".", 1)[-1]
@@ -118,6 +130,10 @@ class FakeGame:
             return {"id": sid, "level": level}[parts[5]]
         if path.startswith(f"{C}.traits."):
             return self.traits.get(path.rsplit(".", 1)[1])  # missing -> null, like AS3
+        if path == "$game.constructor.playSpeed":
+            return self.play_speed
+        if path == "user.lockCameraToCharacter":
+            return self.camera_lock
         if path == f"{ROOMS}.length":
             return len(self.rooms)
         if path.startswith(ROOMS + "."):
