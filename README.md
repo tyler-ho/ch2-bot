@@ -56,13 +56,20 @@ Requirements: Clicker Heroes 2 on Steam (tested on macOS), the [Harman AIR SDK](
    ```
    Options: `--opening greedy` skips the scripted opening, `--no-clickables` turns off collecting, `--path` sets whose stat priority picks catalog variants (default `auto` detects this ascension's path; `none` buys the most damage), and `--speed 5` runs the game 5× faster using its own built-in speed setting (it also works in a dry run, so you can play sped-up yourself). Turn off any in-game Automator gems that buy or level items, or they'll compete with the bot for gold.
 
+   The bot also spends forge cores on artifacts, crafting and upgrading whichever adds the most damage per core. `--no-crafting` turns that off. `--craft-horizon K` (default 30) is how far ahead it will save, in boss kills: it ignores anything more than K bosses' worth of forge cores away. `--craft-weight CLICK_DAMAGE=0.7` changes how much a stat counts toward damage (Damage and Click Damage count fully by default; other stats don't count). It never equips or swaps artifacts; it only tells you when a swap would help. To check its ranking before going live:
+   ```bash
+   python3 -m ch2bot.crafting   # ranked table of what it would craft, and why; acts on nothing
+   ```
+   [How crafting decides →](docs/how-it-works.md#crafting)
+
 To explore the game's API yourself: `python3 -i -m ch2bot.bridge`, then `explore(game, "currentCharacter")` or `methods(game, "currentCharacter", "item")`.
 
 ## Project layout
 
 ```
 mod/        BridgeMod.as (the in-game mod) and build.sh
-ch2bot/     bridge.py, policy.py, catalog.py (variant choice), game.py (adapter + clickables), sim.py, __main__.py (CLI)
+ch2bot/     bridge.py, policy.py, catalog.py (variant choice), game.py (adapter + clickables),
+            crafting.py (artifact policy), crafting_io.py (its adapter + report), sim.py, __main__.py (CLI)
 tools/      swf_inspect.py, swf_decompress.py, find_clickables.py
 tests/      pytest suite, run against a fake game (tests/fakes.py)
 docs/       how-it-works.md

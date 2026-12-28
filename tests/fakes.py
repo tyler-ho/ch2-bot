@@ -4,9 +4,16 @@ It models just enough of Clicker Heroes 2 for the adapter: 8 inventory slots
 filled by rank, a catalog of variants for the next rank (with stat bonuses),
 the x10 buy mode, character traits, room clickables, and floating bubbles.
 Costs and damage are made up.
+
+Artifacts follow the game's formulas (models/Artifacts.as) and keep its
+numbers as log10 values, so costs past 1e308 work. upgradeOrPurchase copies
+the game's behavior, including its trap: at level 1 it makes a new ethereal
+item even when the upgrade wasn't affordable.
 """
 
 from __future__ import annotations
+
+import math
 
 C = "currentCharacter"
 INV = f"{C}.inventory.items"
@@ -27,6 +34,39 @@ def item_price(rank: int) -> float:
     return 10.0 ** (rank * 1.5 + 1)
 
 
+ART = f"{C}.artifacts"
+STAT_DAMAGE, STAT_CLICK_DAMAGE, STAT_GOLD = 20, 9, 0   # CH2.STAT_* in the game
+STAT_DISPLAY = {STAT_DAMAGE: "Damage", STAT_CLICK_DAMAGE: "Click Damage", STAT_GOLD: "Gold Received"}
+
+
+def big(lg: float) -> str:
+    """A log10 value printed the way BigNumber.toString prints it."""
+    if lg == float("-inf"):
+        return "0"
+    e = math.floor(lg)
+    if -5 < e < 5:
+        return repr(round(10 ** lg, 9))
+    return f"{10 ** (lg - e):.6f}e{e}"
+
+
+class FakeArtifact:
+    def __init__(self, name: str, power: str, stat: int, slot: int, cost: str):
+        from ch2bot.crafting import log10_of
+        self.name, self.stat, self.slot = name, stat, slot
+        self.power, self.cost = power, cost
+        self.lp, self.lc = log10_of(power), log10_of(cost)
+
+
+# The first artifacts in the game, with their real numbers.
+GAME_ARTIFACTS = [
+    FakeArtifact("Cid's Buttercup", "3.000000e-2", STAT_DAMAGE, 1, "5.000000e0"),
+    FakeArtifact("Treebeast's Forest Gloves", "2.566097e0", STAT_DAMAGE, 5, "9.209514e1"),
+    FakeArtifact("Cid's Cuirass", "1.429945e0", STAT_CLICK_DAMAGE, 2, "2.480792e4"),
+    FakeArtifact("Cid's Bronze Ring", "2.737676e0", STAT_CLICK_DAMAGE, 3, "1.584266e6"),
+    FakeArtifact("Cid's Wand", "1.099731e1", STAT_CLICK_DAMAGE, 0, "6.057703e10"),
+]
+
+
 class FakeGame:
     def __init__(self, gold: float = 1e300, slots: dict[int, tuple[int, int]] | None = None,
                  next_rank: int = 1, x10: bool = True):
@@ -43,6 +83,65 @@ class FakeGame:
         self.play_speed = 1.0          # IdleHeroMain.playSpeed
         self.camera_lock = False       # CH2.user.lockCameraToCharacter
         self.calls: list[tuple[str, tuple]] = []
+        # artifacts and ethereal equipment
+        self.artifacts = [FakeArtifact(a.name, a.power, a.stat, a.slot, a.cost)
+                          for a in GAME_ARTIFACTS]   # copies: tests may change them
+        self.art_levels: dict[int, int] = {}     # Artifacts.levels; missing = never crafted
+        self.last_visible = 0
+        self.expansions = 0
+        self.forge_cores = float("-inf")         # log10
+        self.world = 1
+        self.ethereal: list[dict] = []           # etherealItemInventory
+        self.equipped = {i: -1 for i in range(8)}
+        self.storage: list[int] = []
+
+    # ---- artifacts (models/Artifacts.as, Character.as) -------------------
+
+    def art_cost(self, i: int) -> float:
+        """log10 currentCosts[i]."""
+        a, lvl = self.artifacts[i], self.art_levels.get(i, 0)
+        lg = a.lc * 2 ** self.expansions + lvl * math.log10(1.1)
+        if lvl > 0 and lg < 12:
+            lg = math.log10(math.ceil(10 ** lg - 1e-9))
+        return lg
+
+    def art_multiplier(self, i: int) -> float:
+        """log10 currentMultipliers[i]."""
+        from ch2bot.crafting import LN10, ln_multiplier
+        return ln_multiplier(self.artifacts[i].lp, self.expansions, self.art_levels.get(i, 0)) / LN10
+
+    def give_artifact(self, i: int, level: int, equip: bool | None = None) -> None:
+        """Set up an already-crafted artifact. equip=None: like crafting it
+        (equipped only if its slot is empty)."""
+        self.art_levels[i] = level
+        self.ethereal.append({"artifactId": i, "statId": self.artifacts[i].stat,
+                              "slot": self.artifacts[i].slot})
+        self._place(len(self.ethereal) - 1, equip)
+        self.last_visible = max(self.last_visible, min(i + 1, len(self.artifacts) - 1))
+
+    def give_item(self, slot: int, stat: int) -> None:
+        """Equip an ordinary rolled ethereal item (artifactId stays 0)."""
+        self.ethereal.append({"artifactId": 0, "statId": stat, "slot": slot})
+        self.equipped[slot] = len(self.ethereal) - 1
+
+    def _place(self, idx: int, equip: bool | None = None) -> None:
+        slot = self.ethereal[idx]["slot"]
+        if equip is True or (equip is None and self.equipped[slot] == -1):
+            self.equipped[slot] = idx
+        else:
+            self.storage.append(idx)
+
+    def _upgrade_or_purchase(self, i: int) -> None:
+        if self.forge_cores >= self.art_cost(i):
+            from ch2bot.crafting import log10_sub
+            self.forge_cores = log10_sub(self.forge_cores, self.art_cost(i))
+            self.art_levels[i] = self.art_levels.get(i, 0) + 1
+        if self.art_levels.get(i) == 1:          # outside the check, as in the game
+            self.ethereal.append({"artifactId": i, "statId": self.artifacts[i].stat,
+                                  "slot": self.artifacts[i].slot})
+            self._place(len(self.ethereal) - 1)
+            if i >= self.last_visible and self.last_visible < len(self.artifacts) - 1:
+                self.last_visible += 1
 
     # ---- the bridge interface ----------------------------------------
 
@@ -99,6 +198,13 @@ class FakeGame:
         if path == f"{FLOATING}.0.pop":
             self.floating -= 1
             return None
+        if path == f"{ART}.upgradeOrPurchase":
+            self._upgrade_or_purchase(int(args[0]))
+            return None
+        if path == f"{C}.forgeCores.gte":
+            other = args[0]["$path"]
+            assert other.startswith(f"{ART}.currentCosts."), other
+            return self.forge_cores >= self.art_cost(int(other.rsplit(".", 1)[1]))
         raise RuntimeError(f"call failed: unknown {path}")
 
     # ---- reads ---------------------------------------------------------
@@ -146,4 +252,39 @@ class FakeGame:
             raise KeyError(path)  # no right-side clickables in this fake
         if path == f"{FLOATING}.length":
             return self.floating
+        return self._artifact_value(path)
+
+    def _artifact_value(self, path: str):
+        parts = path.split(".")
+        if path == f"{C}.forgeCores":
+            return big(self.forge_cores)
+        if path == f"{C}.artifactExpansions":
+            return self.expansions
+        if path == f"{ART}.lastVisible":
+            return self.last_visible
+        if path == "currentAscensionWorld.worldNumber":
+            return self.world
+        if path in ("STAT_DAMAGE", "STAT_CLICK_DAMAGE", "STAT_GOLD"):
+            return {"STAT_DAMAGE": STAT_DAMAGE, "STAT_CLICK_DAMAGE": STAT_CLICK_DAMAGE,
+                    "STAT_GOLD": STAT_GOLD}[path]
+        if parts[0] == "STATS" and parts[2:] == ["displayName"]:
+            return STAT_DISPLAY[int(parts[1])]
+        if path.startswith(f"{C}.equippedEtherealItems."):
+            return self.equipped[int(parts[2])]
+        if path.startswith(f"{C}.etherealItemInventory."):
+            return self.ethereal[int(parts[2])][parts[3]]
+        if path.startswith(f"{ART}.constructor."):
+            a = self.artifacts[int(parts[4])]        # IndexError past the end -> null
+            return {"names": a.name, "powers": a.power, "statIds": a.stat,
+                    "slotIds": a.slot, "costs": a.cost}[parts[3]]
+        if path.startswith(f"{ART}.levels."):
+            return self.art_levels[int(parts[3])]     # KeyError if never crafted -> null
+        if path.startswith(f"{ART}.currentCosts."):
+            i = int(parts[3])
+            self.artifacts[i]
+            return big(self.art_cost(i))
+        if path.startswith(f"{ART}.currentMultipliers."):
+            i = int(parts[3])
+            self.artifacts[i]
+            return big(self.art_multiplier(i))
         raise KeyError(path)

@@ -79,8 +79,34 @@ The game has a speed setting that's normally only reachable from its password-lo
 
 The game keeps an input log for replaying runs, and it doesn't record tick length for normal frames, so a sped-up stretch wouldn't replay identically. That replay (`Validate`) only runs from the developer console against a local log file and shows the result in a popup; nothing in the client runs it on its own or acts on it.
 
+## Crafting
+
+Artifacts are the game's second economy. They're bought with forge cores, not gold, so `ch2bot/crafting.py` decides them separately from the item policy, and the two never compete.
+
+**Where forge cores come from.** Only bosses drop them (every 25 zones), and only the first time you kill a given boss in a world (`Monster.as`: the game remembers the highest boss killed per world in `bossesKilled`). Each one is worth 10 × 1.05^(world − 1). They carry over through ascension and reset on transcension. The only thing in the game that spends them is `Artifacts.upgradeOrPurchase`.
+
+**The formulas** (`Artifacts.as`). Each artifact has a base power *p* and a base cost *c*. Transcending can grant artifact expansions *E*, which raise both to the power 2^*E*, so let *p′* = *p*^(2^*E*). At level *L* the artifact multiplies its stat by 1 + *p′L*, and the next level costs ⌈*c*^(2^*E*) × 1.1^*L*⌉. The bot reads costs from the game's `currentCosts` rather than recomputing them, and warns if its multiplier formula ever disagrees with the game's `currentMultipliers`.
+
+**Why log-gain per core.** Equipped artifacts with the same stat multiply together, and stats multiply into damage. So the natural measure of an artifact level is how much it adds to ln(damage): for one more level, ln(1 + *p′*(*L*+1)) − ln(1 + *p′L*), times a weight for the stat. Damage counts fully. Click Damage counts by the share of damage that comes from clicks, which for Cid is most of it, so it's 1 by default. Other stats count 0 until someone decides what gold or haste is worth in damage. The bot ranks candidates by that gain divided by cost. Within one artifact, the gain per level shrinks and the cost grows 10% per level, so the ratio only falls, and taking the best ratio each time is the right greedy rule.
+
+The numbers outgrow floats fast. The last artifact costs about 4.3 × 10¹³⁹⁶, so all of this runs in log space. The bridge returns big numbers as strings like `2.002174e1391`, and the bot splits mantissa from exponent instead of calling `float()`. For a huge *p′L*, the gain is computed as ln(1 + *p′* / (1 + *p′L*)), which tends to ln((*L*+1)/*L*) without subtracting two enormous numbers.
+
+**The horizon, in boss kills.** Ranking by ratio alone has a trap. A new artifact can have a far better ratio and cost 10⁴⁰ times what you have, and saving for it means never buying anything again. So a candidate only counts if its cost, minus the forge cores already banked, is at most *K* boss rewards at this world's rate (`--craft-horizon`, default 30). The bot takes the best-ratio candidate within that horizon. If it can't afford it yet, it waits for it and spends nothing else meanwhile, because it's at most *K* bosses away. Anything beyond the horizon is ignored and logged once as skipped. *K* is a tuning knob, not a derived optimum: a bigger *K* holds out longer for better value, and a smaller one spends sooner on whatever's close.
+
+The default of 30 came from simulating a real save from world 95 to the end of its transcension. Because forge cores are drained into cheap purchases, *K* in practice caps the total price the bot will ever save for. Most purchases cost about one boss reward, since level costs rise only as fast as income allows. The ones that matter are catch-ups: a strong artifact that has fallen behind, or a newly unlocked one, at 10 to 50 boss rewards. *K* = 5 never saw those until they'd shrunk, and spent the meantime on weaker upgrades; 20 to 50 did best throughout. Because the horizon is in boss rewards at the current world's rate, it scales with income on its own.
+
+**The equip-slot caveat.** A freshly crafted artifact equips itself only if its slot is empty. Otherwise it goes to storage, where it does nothing (`Character.placeEtherealItemInFirstOpenSpace`). So the candidates are upgrades to artifacts that are equipped now, and first crafts into empty slots. Upgrading something in storage is worth nothing, and a craft into an occupied slot would land in storage. The bot never equips or swaps anything (equipment changes can be deferred to the next world, and that's the player's call). When an uncrafted artifact would beat what's in its slot, it says so.
+
+Two details came out of reading the game's code:
+
+- **A duplicate trap.** `upgradeOrPurchase` checks whether you can afford the cost, but its "level is 1, so create the item" step sits outside that check. Call it on a level-1 artifact you can't afford, and you get a second copy. The game's own Craft button checks `forgeCores.gte(cost)` first, and the bot does the same through the bridge right before every call. That keeps the comparison exact, whatever the bot's own log-space estimate says. After each call it re-reads the game to confirm the level actually went up.
+- **Telling artifacts from ordinary ethereal items.** An item's `artifactId` defaults to 0, so a rolled ethereal item looks like artifact 0 (Cid's Buttercup). The bot only counts an equipped item as an artifact if its slot and stat match that artifact's.
+
+`python3 -m ch2bot.crafting` prints the whole ranking (gain, cost, gain per core, boss rewards needed, and why anything was excluded) and exits without acting.
+
 ## Limitations
 
 - Tested on macOS only. The mod and bot should work on Windows, but the paths in the README are Mac paths.
-- Gold is handled as a Python float, which tops out around 1e308. The game's numbers have stayed well under that so far. If they ever exceed it, the comparisons would need to move to log space.
+- Gold is handled as a Python float, which tops out around 1e308. The game's numbers have stayed well under that so far. If they ever exceed it, the comparisons would need to move to log space, as crafting already does.
+- Crafting values only Damage and Click Damage by default, and treats Click Damage as fully worth Damage. It doesn't value the unlock that crafting the newest artifact gives.
 - The bot doesn't choose what happens at the end of a world; the game's own setting or the player does.
