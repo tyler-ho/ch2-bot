@@ -1,7 +1,7 @@
 """The live adapter and clickable collector, against a fake game (tests/fakes.py)."""
 
 from ch2bot.game import BridgeGame, ClickableCollector
-from ch2bot.policy import Buy, Upgrade, decide
+from ch2bot.policy import Buy, Upgrade, Wait, decide
 from tests.fakes import INV, FakeGame, chunk_cost, item_price
 
 # From a real save: set 2 (ranks 9-12) plus leftovers from set 1 (ranks 5-8).
@@ -62,6 +62,39 @@ def test_single_level_price_is_fetched_only_while_leveling_one_at_a_time():
     fake = FakeGame(slots={0: (1, 14), 1: (2, 1)}, next_rank=3)
     BridgeGame(fake).read_state()
     assert "costForNextLevel" not in methods(fake)
+
+
+def discount_game(active: bool) -> FakeGame:
+    fake = FakeGame(slots=REAL_SLOTS, next_rank=13)
+    fake.traits = {"Resplode": 1, "HugeClickDiscount": 1}  # gold path, discount node
+    if active:
+        fake.buffs.add("Huge Click Discount")
+    return fake
+
+
+def test_gold_path_discount_halves_prices_and_waits_for_the_buff():
+    s = BridgeGame(discount_game(active=False)).read_state()
+    assert s.discount_active is False
+    assert s.items[-1].chunk_cost == chunk_cost(12, 10, 10) / 2
+    assert s.next_item_cost == item_price(13) / 2
+    a = decide(s)
+    assert isinstance(a, Wait) and "Huge Click Discount" in a.reason
+
+
+def test_gold_path_discount_spends_while_the_buff_is_on():
+    # The game already halves its prices while the buff runs; don't halve twice.
+    s = BridgeGame(discount_game(active=True)).read_state()
+    assert s.discount_active is True
+    assert s.items[-1].chunk_cost == chunk_cost(12, 10, 10)
+    assert isinstance(decide(s), (Buy, Upgrade))
+
+
+def test_discount_is_ignored_off_the_gold_path_or_without_the_node():
+    fake = discount_game(active=False)
+    s = BridgeGame(fake, path="crit").read_state()
+    assert s.discount_active is None and s.next_item_cost == item_price(13)
+    fake.traits = {"Resplode": 1}
+    assert BridgeGame(fake).read_state().discount_active is None
 
 
 def test_fresh_run_end_to_end():
@@ -143,3 +176,56 @@ def test_an_old_mod_disables_speed_control_with_a_warning():
     speed = SpeedControl(OldMod(), 5, interval=0.0)
     assert speed.tick().startswith("WARNING: speed control needs the updated mod")
     assert speed.tick() is None                       # disabled, quietly
+
+
+def test_energy_path_pulses_pause_every_minute_and_at_each_boss_zone():
+    from ch2bot.game import EnergyPauser
+    fake = FakeGame()
+    p = EnergyPauser(fake, live=True, period=3600.0)
+    assert p.tick("energy") is None                   # first look: not a boss start
+    fake.on_boss = True
+    assert p.tick("energy") == "paused/unpaused the character (boss zone started)"
+    assert fake.pauses == 1 and fake.paused is False   # unpaused right away
+    assert p.tick("energy") is None                   # same boss zone: once only
+    p.period = 0.0
+    assert p.tick("energy") == "paused/unpaused the character (every 0s)"
+    assert fake.pauses == 2 and fake.paused is False
+
+
+def test_pause_pulse_only_on_the_energy_path_and_not_in_dry_runs():
+    from ch2bot.game import EnergyPauser
+    fake = FakeGame()
+    assert EnergyPauser(fake, live=True, period=0.0).tick("gold") is None
+    assert EnergyPauser(fake, live=False, period=0.0).tick("energy") == \
+        "would pause/unpause the character (every 0s)"
+    assert fake.pauses == 0
+
+
+def test_pause_pulse_leaves_a_manual_pause_alone():
+    from ch2bot.game import EnergyPauser
+    fake = FakeGame()
+    fake.paused = True                                 # the player paused
+    assert "already paused" in EnergyPauser(fake, live=True, period=0.0).tick("energy")
+    assert fake.paused is True and fake.pauses == 0
+
+
+def test_a_failed_unpause_is_retried_before_anything_else():
+    import pytest
+    from ch2bot.game import EnergyPauser
+
+    class Flaky(FakeGame):
+        fail = True
+
+        def call(self, path, *args):
+            if path == "user.unpauseGame" and self.fail:
+                self.fail = False
+                raise RuntimeError("Error #1009")
+            return super().call(path, *args)
+
+    fake = Flaky()
+    p = EnergyPauser(fake, live=True, period=0.0)
+    with pytest.raises(RuntimeError):
+        p.tick("energy")
+    assert fake.paused is True
+    assert p.tick("gold") == "unpaused the character (retry)"   # even off the path
+    assert fake.paused is False

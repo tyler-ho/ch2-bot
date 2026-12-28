@@ -22,6 +22,10 @@ Two phases:
 All upgrades are chunks to the next multiple of STEP (10), except the opening's
 one-level-at-a-time phase.
 
+Huge Click Discount (gold path): the adapter passes prices already halved and
+sets State.discount_active. While the discount isn't running, any Buy or
+Upgrade becomes a Wait, so gold is only spent at half price.
+
 This module is pure: it maps a State to an Action and never touches the game.
 ch2bot/game.py feeds it live state; ch2bot/sim.py feeds it a toy economy.
 """
@@ -32,11 +36,11 @@ from dataclasses import dataclass
 from typing import Union
 
 ITEMS_PER_SET = 8
-STEP = 10                 # upgrades are chunks to the next multiple of this
-BUY_AT = 20               # "buy next item" becomes a candidate once the newest is here
-SET_END_BUY_AT = 50       # ...or here, when the newest is the 8th of its set
-GREEDY_WINDOW = 5         # how many of the most recent items greedy levels
-ITEM_CAP = 120            # an item at this level drops out of the candidates
+STEP = 10  # upgrades are chunks to the next multiple of this
+BUY_AT = 20  # "buy next item" becomes a candidate once the newest is here
+SET_END_BUY_AT = 50  # ...or here, when the newest is the 8th of its set
+GREEDY_WINDOW = 5  # how many of the most recent items greedy levels
+ITEM_CAP = 110  # an item at this level drops out of the candidates
 
 # Cold-start script: for each number of items owned, ordered steps of
 # (item index by age, 0 = oldest; target level). The first unmet step is
@@ -47,29 +51,33 @@ COLD_START: dict[int, list[tuple[int, int]]] = {
     2: [(0, 20), (1, 10), (0, 30)],
     3: [(0, 40), (1, 20), (2, 10), (0, 50)],
 }
-SINGLE_LEVEL_ITEMS = 1    # with this many items owned, level one level at a time
+SINGLE_LEVEL_ITEMS = 1  # with this many items owned, level one level at a time
 
-OPENING = "script"        # "script" (cold start) or "greedy" (no script)
+OPENING = "script"  # "script" (cold start) or "greedy" (no script)
 
 
 # ---- state and actions -------------------------------------------------
 
+
 @dataclass
 class Item:
-    id: int               # unique id the adapter can use to upgrade it
-    set_index: int        # which set it belongs to
-    slot: int             # 1..8 within its set
+    id: int  # unique id the adapter can use to upgrade it
+    set_index: int  # which set it belongs to
+    slot: int  # 1..8 within its set
     level: int
-    chunk_cost: float     # total cost to reach next_stop(level)
+    chunk_cost: float  # total cost to reach next_stop(level)
     level_cost: float | None = None  # cost of one level (only needed in cold start)
-    rank: int | None = None          # global purchase order, 1 = first item bought
+    rank: int | None = None  # global purchase order, 1 = first item bought
 
 
 @dataclass
 class State:
     gold: float
-    items: list[Item]                # oldest first
-    next_item_cost: float | None     # None if there's nothing left to buy
+    items: list[Item]  # oldest first
+    next_item_cost: float | None  # None if there's nothing left to buy
+    # None: no discount to wait for. False/True: the Huge Click Discount buff
+    # is owned and is off/on; spending waits for it to be on.
+    discount_active: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -86,9 +94,9 @@ class Upgrade:
 @dataclass(frozen=True)
 class Wait:
     reason: str
-    needed: float | None = None      # gold needed for the action we're saving for
-    item_id: int | None = None       # item being saved for, if it's an upgrade
-    to_level: int | None = None      # level that upgrade would reach
+    needed: float | None = None  # gold needed for the action we're saving for
+    item_id: int | None = None  # item being saved for, if it's an upgrade
+    to_level: int | None = None  # level that upgrade would reach
 
 
 Action = Union[Buy, Upgrade, Wait]
@@ -105,6 +113,7 @@ def recent(items: list[Item]) -> list[Item]:
 
 
 # ---- policy ------------------------------------------------------------
+
 
 def buy_or_wait(s: State) -> Action:
     if s.next_item_cost is None:
@@ -166,13 +175,25 @@ def greedy(s: State) -> Action:
         return action
     if it is None:
         return Wait("greedy: saving for next item", cost)
-    return Wait(f"greedy: saving for item {it.id} -> L{action.to_level}", cost, it.id,
-                action.to_level)
+    return Wait(
+        f"greedy: saving for item {it.id} -> L{action.to_level}",
+        cost,
+        it.id,
+        action.to_level,
+    )
 
 
 def decide(s: State) -> Action:
+    action = None
     if OPENING == "script":
-        opening = cold_start(s)
-        if opening is not None:
-            return opening
-    return greedy(s)
+        action = cold_start(s)
+    if action is None:
+        action = greedy(s)
+    if s.discount_active is False and isinstance(action, (Buy, Upgrade)):
+        what = (
+            "buy next item"
+            if isinstance(action, Buy)
+            else f"upgrade item {action.item_id} -> L{action.to_level}"
+        )
+        return Wait(f"waiting for Huge Click Discount to {what}")
+    return action

@@ -39,14 +39,25 @@ STAT_NAMES: dict[int, str] = {
     17: "Treasure Chest Gold",
     31: "Auto Attack Damage",
 }
-GOLD, CRIT_DAMAGE, HASTE, MANA_REGEN, CLICKABLE_GOLD, CLICK_DAMAGE = 0, 3, 4, 5, 8, 9
-MONSTER_GOLD, TOTAL_MANA, TOTAL_ENERGY, CHEST_GOLD, AUTO_ATTACK_DAMAGE = (
-    11,
-    13,
-    14,
-    17,
-    31,
-)
+GOLD = 0
+CRIT_DAMAGE = 3
+HASTE = 4
+MANA_REGEN = 5
+CLICKABLE_GOLD = 8
+CLICK_DAMAGE = 9
+MONSTER_GOLD = 11
+TOTAL_MANA = 13
+TOTAL_ENERGY = 14
+CHEST_GOLD = 17
+AUTO_ATTACK_DAMAGE = 31
+# GOLD, CRIT_DAMAGE, HASTE, MANA_REGEN, CLICKABLE_GOLD, CLICK_DAMAGE = 0, 3, 4, 5, 8, 9
+# MONSTER_GOLD, TOTAL_MANA, TOTAL_ENERGY, CHEST_GOLD, AUTO_ATTACK_DAMAGE = (
+#     11,
+#     13,
+#     14,
+#     17,
+#     31,
+# )
 
 # The trait each path's root node adds ("0H", "0G", "0R", "0C" in Cid's tree).
 PATH_TRAITS: dict[str, str] = {
@@ -61,9 +72,25 @@ PATH_TRAITS: dict[str, str] = {
 PRIORITIES: dict[str, list[int]] = {
     "haste": [TOTAL_ENERGY, TOTAL_MANA, CLICK_DAMAGE, HASTE, GOLD],
     # Gold scales the whole run's economy; clickables are frequent here.
-    "gold": [GOLD, MONSTER_GOLD, CLICKABLE_GOLD, CLICK_DAMAGE, HASTE],
-    # "crit": [MANA_REGEN, TOTAL_MANA, CRIT_DAMAGE, CLICK_DAMAGE, AUTO_ATTACK_DAMAGE, HASTE],
-    "crit": [HASTE, TOTAL_ENERGY, MANA_REGEN, TOTAL_MANA, CRIT_DAMAGE, CLICK_DAMAGE],
+    "gold": [
+        GOLD,
+        MONSTER_GOLD,
+        TOTAL_ENERGY,
+        CLICK_DAMAGE,
+        HASTE,
+        AUTO_ATTACK_DAMAGE,
+        CLICKABLE_GOLD,
+    ],
+    "crit": [
+        TOTAL_ENERGY,
+        MANA_REGEN,
+        TOTAL_MANA,
+        CRIT_DAMAGE,
+        CLICK_DAMAGE,
+        AUTO_ATTACK_DAMAGE,
+        HASTE,
+    ],
+    # "crit": [HASTE, TOTAL_ENERGY, MANA_REGEN, TOTAL_MANA, CRIT_DAMAGE, CLICK_DAMAGE],
     # Discharge turns spent energy into damage; Autoattackstorm auto-attacks.
     "energy": [TOTAL_ENERGY, AUTO_ATTACK_DAMAGE, MANA_REGEN, TOTAL_MANA, HASTE],
 }

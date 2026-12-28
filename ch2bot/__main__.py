@@ -6,6 +6,7 @@
     python3 -m ch2bot --no-clickables
     python3 -m ch2bot --speed 5        # run the game at 5x, using its own speed setting
     python3 -m ch2bot --path gold      # pick catalog stats for a path (default: detect)
+    python3 -m ch2bot --no-energy-pause  # energy path: skip the pause/unpause pulses
     python3 -m ch2bot --no-crafting    # don't spend forge cores on artifacts
     python3 -m ch2bot --craft-horizon 10  # save for artifacts up to 10 boss kills away
     python3 -m ch2bot.crafting         # print the crafting policy's ranking and exit
@@ -22,7 +23,7 @@ import time
 
 from . import catalog, crafting_io, policy
 from .bridge import CH2Bridge
-from .game import BridgeGame, ClickableCollector, SpeedControl, describe
+from .game import BridgeGame, ClickableCollector, EnergyPauser, SpeedControl, describe
 from .policy import Buy, Upgrade, decide
 
 
@@ -39,6 +40,9 @@ def main() -> None:
     ap.add_argument("--speed", type=float, default=None,
                     help="run the game this many times faster (e.g. 2, 5, 10), using the "
                          "game's own speed setting; restored to 1x when the bot stops")
+    ap.add_argument("--no-energy-pause", action="store_true",
+                    help="on the energy path, don't pause/unpause the character every "
+                         "minute and as each boss zone begins")
     ap.add_argument("--no-crafting", action="store_true",
                     help="don't craft or upgrade artifacts with forge cores")
     crafting_io.add_args(ap)
@@ -52,6 +56,7 @@ def main() -> None:
     game = BridgeGame(bridge, live=args.live, path=args.path)
     clickables = None if args.no_clickables else ClickableCollector(bridge, live=args.live)
     speed = None if args.speed is None else SpeedControl(bridge, args.speed)
+    pauser = None if args.no_energy_pause else EnergyPauser(bridge, live=args.live)
     # Crafting spends forge cores and the item policy spends gold, so they
     # never compete for the same currency.
     crafter = None if args.no_crafting else crafting_io.CraftingController(
@@ -92,6 +97,9 @@ def main() -> None:
                     print(time.strftime("%H:%M:%S"), "catalog picks: " +
                           (f"{game.path} path priority" if game.path else "most damage"))
                     last_path = game.path
+                note = pauser.tick(game.path) if pauser is not None else None
+                if note:
+                    print(time.strftime("%H:%M:%S"), note)
             except RuntimeError as e:
                 # The game threw while we read or acted, e.g. "Error #1010" from
                 # getCurrentCatalogPrice while a world is ending and its data is

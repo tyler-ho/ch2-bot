@@ -77,11 +77,15 @@ class FakeGame:
         # each variant's bonuses, as (stat id, level) pairs like Item.bonuses
         self.catalog_bonuses: list[list[tuple[int, int]]] = [[] for _ in self.catalog]
         self.traits: dict[str, float] = {}
+        self.buffs: set[str] = set()   # names of active buffs
         self.x10 = x10
         self.rooms = [{"id": 0, "activated": False}, {"id": 0, "activated": False}]
         self.floating = 0
         self.play_speed = 1.0          # IdleHeroMain.playSpeed
         self.camera_lock = False       # CH2.user.lockCameraToCharacter
+        self.paused = False            # currentCharacter.isPaused
+        self.on_boss = False           # CH2.user.isOnBossZone
+        self.pauses = 0                # pauseGame calls
         self.calls: list[tuple[str, tuple]] = []
         # artifacts and ethereal equipment
         self.artifacts = [FakeArtifact(a.name, a.power, a.stat, a.slot, a.cost)
@@ -172,6 +176,14 @@ class FakeGame:
         self.calls.append((method, args))
         if path == f"{C}.getCurrentCatalogPrice":
             return repr(item_price(self.next_rank))
+        if path == "user.pauseGame":
+            self.paused, self.pauses = True, self.pauses + 1
+            return None
+        if path == "user.unpauseGame":
+            self.paused = False
+            return None
+        if path == f"{C}.buffs.hasBuffByName":
+            return args[0] in self.buffs
         if path == f"{C}.setUpgradeToNextMultiplier":
             self.x10 = bool(args[0])
             return None
@@ -240,6 +252,10 @@ class FakeGame:
             return self.play_speed
         if path == "user.lockCameraToCharacter":
             return self.camera_lock
+        if path == f"{C}.isPaused":
+            return self.paused
+        if path == "user.isOnBossZone":
+            return self.on_boss
         if path == f"{ROOMS}.length":
             return len(self.rooms)
         if path.startswith(ROOMS + "."):

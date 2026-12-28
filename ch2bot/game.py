@@ -17,6 +17,13 @@ How the game models items (from the API dump):
     shouldLevelToNextMultiplier is off, up to the next multiple of 10 when on.
     The mode resets when the game restarts, so the adapter turns it on.
 
+Huge Click Discount (a gold-path node, trait "HugeClickDiscount"): a landed
+Huge Click adds a 4-second "Huge Click Discount" buff that halves item costs
+(STAT_ITEM_COST_REDUCTION 0.5). On the gold path with that node, the adapter
+gives the policy half-price costs (the game's own prices while the buff is
+on, halved by hand while it's off) and marks whether the buff is running, so
+the policy only spends during it.
+
 Clickables are collected the same way the game's own Automator gems do:
   - room clickables: CH2.rooms.activeRooms[i].leftClickable.onHitBoxClick()
     when that room's leftClickableId > 0 (right side checked too, if present)
@@ -35,6 +42,9 @@ from .policy import (ITEMS_PER_SET, SINGLE_LEVEL_ITEMS, STEP, Buy, Item, State, 
 C = "currentCharacter"
 INV = f"{C}.inventory.items"
 CAT = f"{C}.catalogItemsForSale"
+DISCOUNT_TRAIT = "HugeClickDiscount"
+DISCOUNT_BUFF = "Huge Click Discount"
+DISCOUNT = 0.5  # the buff's item cost reduction
 ITEM_FIELDS = ["rank", "tier", "level", "levelsBetweenMultipliers",
                "levelsForNextPurchase", "costForNextPurchase"]
 
@@ -65,6 +75,7 @@ class BridgeGame:
         paths += [f"{CAT}.{j}.damage" for j in range(n_cat)]
         trait_paths = {t: f"{C}.traits.{t}" for t in catalog.PATH_TRAITS.values()}
         paths += trait_paths.values()
+        paths.append(f"{C}.traits.{DISCOUNT_TRAIT}")
         s = self.b.snapshot(*paths)
 
         # With the game's "level to next x10" mode off, costForNextPurchase is
@@ -114,7 +125,20 @@ class BridgeGame:
         else:
             self.path = None if self.path_setting == "none" else self.path_setting
         price = num(self.b.call(f"{C}.getCurrentCatalogPrice")) if n_cat else None
-        return State(num(s[f"{C}.gold"]), items, price)
+
+        discount = None
+        if self.path == "gold" and (num(s[f"{C}.traits.{DISCOUNT_TRAIT}"]) or 0) > 0:
+            discount = bool(self.b.call(f"{C}.buffs.hasBuffByName", DISCOUNT_BUFF))
+            if not discount:
+                # Plan with the prices we'll actually pay once the buff is on.
+                for it in items:
+                    if it.chunk_cost is not None:
+                        it.chunk_cost *= DISCOUNT
+                    if it.level_cost is not None:
+                        it.level_cost *= DISCOUNT
+                if price is not None:
+                    price *= DISCOUNT
+        return State(num(s[f"{C}.gold"]), items, price, discount)
 
     def _check_chunk(self, i: int, f: dict, level: int) -> None:
         # costForNextPurchase is only the cost of a full chunk if the game's
@@ -285,6 +309,64 @@ class SpeedControl:
         self.b.set(PLAY_SPEED, 1)
         if self._original_camera_lock is not None:
             self.b.set(CAMERA_LOCK, self._original_camera_lock)
+
+
+# Pausing the character, as the Automator's pause/unpause gems do
+# (Character.addPauseGemNodeType): CH2.user.pauseGame() / unpauseGame().
+# currentCharacter.isPaused says whether it's paused now; CH2.user.isOnBossZone
+# whether the current zone is a boss zone.
+PAUSE = "user.pauseGame"
+UNPAUSE = "user.unpauseGame"
+IS_PAUSED = f"{C}.isPaused"
+ON_BOSS = "user.isOnBossZone"
+
+
+class EnergyPauser:
+    """On the energy path, pause the character and unpause it right away, once
+    a minute and as each boss zone begins. The minute restarts after every
+    pulse, so a boss pulse isn't followed by a timed one seconds later."""
+
+    def __init__(self, bridge: CH2Bridge, live: bool, period: float = 60.0):
+        self.b = bridge
+        self.live = live
+        self.period = period              # seconds between timed pulses
+        self._last_pulse = time.monotonic()
+        self._was_on_boss: bool | None = None   # None until the first read
+        self._needs_unpause = False       # paused, but the unpause failed
+
+    def tick(self, path: str | None) -> str | None:
+        """Pulse if it's due. Returns a line to log, else None. Raises
+        RuntimeError if the game is busy, like the adapter's reads."""
+        if self._needs_unpause:           # never leave the character paused
+            self.b.call(UNPAUSE)
+            self._needs_unpause = False
+            return "unpaused the character (retry)"
+        if path != "energy":
+            self._was_on_boss = None
+            return None
+        s = self.b.snapshot(ON_BOSS, IS_PAUSED)
+        on_boss = s[ON_BOSS] is True
+        boss_start = on_boss and self._was_on_boss is False
+        self._was_on_boss = on_boss
+        now = time.monotonic()
+        if boss_start:
+            why = "boss zone started"
+        elif now - self._last_pulse >= self.period:
+            why = f"every {self.period:g}s"
+        else:
+            return None
+        self._last_pulse = now
+        if s[IS_PAUSED] is True:
+            return f"skipped pause/unpause ({why}): the character is already paused"
+        if not self.live:
+            return f"would pause/unpause the character ({why})"
+        self.b.call(PAUSE)
+        try:
+            self.b.call(UNPAUSE)
+        except RuntimeError:
+            self._needs_unpause = True
+            raise
+        return f"paused/unpaused the character ({why})"
 
 
 def describe(game: BridgeGame, s: State, a, show_gold: bool = True) -> str:
